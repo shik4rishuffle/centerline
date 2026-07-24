@@ -80,22 +80,33 @@ def trace_skeleton(skel, min_len):
 
 
 def rdp(points, eps):
-    """Ramer-Douglas-Peucker simplification."""
+    """Ramer-Douglas-Peucker simplification (iterative, NumPy 2.x safe)."""
     if len(points) < 3:
-        return points
-    a, b = np.array(points[0]), np.array(points[-1])
-    ab = b - a
-    n = np.linalg.norm(ab)
-    P = np.array(points)
-    if n == 0:
-        d = np.linalg.norm(P - a, axis=1)
-    else:
-        d = np.abs(np.cross(ab, P - a)) / n
-    i = int(d.argmax())
-    if d[i] > eps:
-        return rdp(points[:i + 1], eps)[:-1] + rdp(points[i:], eps)
-    return [points[0], points[-1]]
-
+        return list(points)
+    P = np.asarray(points, dtype=float)
+    keep = np.zeros(len(P), dtype=bool)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(P) - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        a, b = P[i], P[j]
+        ab = b - a
+        n = float(np.hypot(*ab))
+        seg = P[i + 1:j] - a
+        if n == 0:
+            d = np.hypot(seg[:, 0], seg[:, 1])
+        else:
+            # 2-D cross product: ab.x * seg.y - ab.y * seg.x
+            d = np.abs(ab[0] * seg[:, 1] - ab[1] * seg[:, 0]) / n
+        k = int(d.argmax())
+        if d[k] > eps:
+            m = i + 1 + k
+            keep[m] = True
+            stack.append((i, m))
+            stack.append((m, j))
+    return [tuple(p) for p in P[keep]]
 
 def to_bezier(pts, smooth):
     """Catmull-Rom through the points -> cubic bezier 'd' string."""
@@ -131,7 +142,7 @@ def main():
 
     mask = load_mask(args.src, args.threshold, args.invert)
     H, W = mask.shape
-    mask = remove_small_objects(mask, args.despeckle)
+    mask = remove_small_objects(mask, max_size=args.despeckle - 1)
     skel = skeletonize(mask)
     print(f"  source {W}x{H}, ink {mask.mean()*100:.1f}%, "
           f"skeleton {skel.sum()} px", file=sys.stderr)
